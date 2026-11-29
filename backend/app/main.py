@@ -246,7 +246,8 @@ def create_app(settings: Settings | None = None,
         if summarizer is None:
             raise DomainError(404, "ai_summary_disabled", "סיכום AI אינו מופעל בסביבה זו")
         staff = None if c.identity.is_admin else c.staff()
-        return generate_draft(c.svc.repo, c.identity, staff, report_id, summarizer, clock)
+        return generate_draft(c.svc.repo, c.identity, staff, report_id, summarizer, clock,
+                              allows_patient=cfg.ai_summary_allows)
 
     @app.post("/patients/{patient_id}/auto-alert")
     def auto_alert(patient_id: str, c: Ctx = Depends(ctx)):

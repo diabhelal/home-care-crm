@@ -3,6 +3,7 @@
 Rules (docs/SPECIFICATION.md FR-AI-02):
 - off by default: active only when AI_SUMMARY_ENABLED is on AND OPENAI_API_KEY is set;
 - only the assigned staff member of the report's booking, or an admin;
+- only patients on AI_SUMMARY_ALLOWED_PATIENTS (synthetic demo patients in production) can be sent at all;
 - only the current visit's clinical fields are sent: no name, national ID, address, phone,
   patient_id, staff_id or signature; phone/ID-like numbers and e-mails in the free text are removed;
 - every number in the draft must appear in the data that was sent, otherwise the draft is rejected;
@@ -138,8 +139,12 @@ def validate_numbers(draft: str, source: str) -> bool:
     return numbers_in(draft) <= numbers_in(source)
 
 
+NOT_DEMO_MSG = "סיכום AI זמין בסביבה זו רק לביקורי הדגמה סינתטיים"
+
+
 def generate_draft(repo, who: Identity, staff: Optional[Staff], report_id: int,
-                   client: SummaryClient, clock: Callable[[], datetime]) -> dict:
+                   client: SummaryClient, clock: Callable[[], datetime],
+                   allows_patient: Callable[[object], bool] = lambda _pid: False) -> dict:
     rep = repo.get_report_for_summary(report_id)
     if rep is None:
         raise not_found("דוח הביקור לא נמצא")
@@ -147,6 +152,10 @@ def generate_draft(repo, who: Identity, staff: Optional[Staff], report_id: int,
         b = repo.get_booking(rep.get("booking_id"))
         if staff is None or b is None or b.staff_id != staff.id:
             raise forbidden("דוח הביקור אינו משויך אליך")
+    # Hard gate BEFORE anything leaves the server: only allowlisted (synthetic demo) patients. Fails closed.
+    if not allows_patient(rep.get("patient_id")):
+        log.warning("ai summary refused: patient not on the demo allowlist")
+        raise DomainError(403, "ai_summary_not_demo", NOT_DEMO_MSG)
     source = build_user_message(rep)
     try:
         draft = client.complete(SYSTEM_PROMPT, source)

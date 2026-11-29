@@ -54,6 +54,7 @@ Errors: 401 no/invalid token, 403 wrong role/not owner, 409 illegal transition o
 | `AI_SUMMARY_ENABLED` | Turns on the LLM visit-summary draft (`POST /visits/{id}/ai-summary`, FR-AI-02). Active only together with `OPENAI_API_KEY` | `false` (endpoint 404, button hidden) |
 | `OPENAI_API_KEY` | OpenAI key for the summary draft. Backend only, never in the browser or git | none (feature off) |
 | `OPENAI_MODEL` | Model for the summary draft | `gpt-4o-mini` |
+| `AI_SUMMARY_ALLOWED_PATIENTS` | Hard gate: only visits of these patient UUIDs (comma-separated) are ever sent to the LLM; `*` = all, only where the whole DB is synthetic (development). Checked server-side before any outbound call (403 `ai_summary_not_demo`) | empty (feature off) |
 
 ## Clinical risk orchestration (`app/risk.py`)
 Separate from booking logic. The backend never re-implements thresholds/alert rules: it calls the
