@@ -30,10 +30,18 @@ class Settings:
     openai_api_key: str = field(default="", repr=False)
     openai_model: str = "gpt-4o-mini"
     openai_timeout_seconds: float = 20.0
+    # Which patients' visits may be sent to the LLM: explicit patient UUIDs (production: synthetic demo
+    # patients only), or "*" for all (only where the whole database is synthetic, i.e. development).
+    # Empty = nothing may be sent, and the feature is off.
+    ai_summary_allowed_patients: tuple[str, ...] = ()
 
     @property
     def ai_summary_active(self) -> bool:
-        return self.ai_summary_enabled and bool(self.openai_api_key)
+        return self.ai_summary_enabled and bool(self.openai_api_key) and bool(self.ai_summary_allowed_patients)
+
+    def ai_summary_allows(self, patient_id) -> bool:
+        allowed = self.ai_summary_allowed_patients
+        return allowed == ("*",) or (patient_id is not None and str(patient_id).strip().lower() in allowed)
 
     @classmethod
     def from_env(cls, env: dict | None = None) -> "Settings":
@@ -55,4 +63,5 @@ class Settings:
             openai_api_key=e.get("OPENAI_API_KEY", "").strip(),
             openai_model=e.get("OPENAI_MODEL", "").strip() or d.openai_model,
             openai_timeout_seconds=float(e.get("OPENAI_TIMEOUT_SECONDS", d.openai_timeout_seconds)),
+            ai_summary_allowed_patients=tuple(v.lower() for v in _csv(e.get("AI_SUMMARY_ALLOWED_PATIENTS", ""))),
         )

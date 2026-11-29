@@ -38,14 +38,14 @@ class Provider:
         return httpx.Response(200, json={"choices": [{"message": {"content": self.content}}]})
 
 
-def make_world(enabled=True, key=FAKE_KEY, provider=None):
+def make_world(enabled=True, key=FAKE_KEY, provider=None, allowed=("p1",)):
     repo = FakeRepo([Staff(1, "Nurse A", "nurse", auth_user_id="staff-1"),
                      Staff(2, "Nurse B", "nurse", auth_user_id="staff-2")], now=lambda: NOW)
     v = MapVerifier()
     v.tokens.update({"patient": claims("p1", anon=True), "admin": claims("a1", admin=True),
                      "staff1": claims("staff-1"), "staff2": claims("staff-2")})
     provider = provider or Provider()
-    cfg = Settings(ai_summary_enabled=enabled, openai_api_key=key)
+    cfg = Settings(ai_summary_enabled=enabled, openai_api_key=key, ai_summary_allowed_patients=allowed)
     client = OpenAISummaryClient(key or "unused", "test-model", transport=httpx.MockTransport(provider))
     app = create_app(cfg, verifier=v, repo_factory=lambda jwt: repo, clock=lambda: NOW,
                      predictive_client=FakePredictiveClient(), summary_client=client)
@@ -73,7 +73,36 @@ def test_settings_default_is_off_and_key_never_in_repr():
     s = Settings.from_env({"OPENAI_API_KEY": FAKE_KEY})
     assert s.ai_summary_active is False
     assert FAKE_KEY not in repr(s)
-    assert Settings.from_env({"OPENAI_API_KEY": FAKE_KEY, "AI_SUMMARY_ENABLED": "true"}).ai_summary_active
+    on = {"OPENAI_API_KEY": FAKE_KEY, "AI_SUMMARY_ENABLED": "true"}
+    assert Settings.from_env(on).ai_summary_active is False          # no allowlist -> off (fails closed)
+    s = Settings.from_env({**on, "AI_SUMMARY_ALLOWED_PATIENTS": " AAA-1 , bbb-2 "})
+    assert s.ai_summary_active and s.ai_summary_allows("aaa-1") and s.ai_summary_allows("BBB-2")
+    assert not s.ai_summary_allows("ccc-3") and not s.ai_summary_allows(None) and not s.ai_summary_allows("")
+    star = Settings.from_env({**on, "AI_SUMMARY_ALLOWED_PATIENTS": "*"})
+    assert star.ai_summary_allows("anything")
+    assert not Settings.from_env({**on, "AI_SUMMARY_ALLOWED_PATIENTS": "*,aaa-1"}).ai_summary_allows("x")
+
+
+def test_empty_allowlist_means_feature_off_no_outbound_call():
+    w = make_world(allowed=())
+    assert _summary(w, "admin").status_code == 404
+    assert w.client.get("/features").json() == {"ai_summary": False}
+    assert w.provider.calls == []
+
+
+@pytest.mark.parametrize("who", ["admin", "staff1"])
+def test_patient_not_on_allowlist_refused_before_anything_is_sent(who):
+    w = make_world(allowed=("some-other-demo-patient",))
+    before = json.dumps(w.repo.reports, sort_keys=True, default=str)
+    r = _summary(w, who)
+    assert r.status_code == 403 and r.json()["code"] == "ai_summary_not_demo"
+    assert w.provider.calls == []
+    assert json.dumps(w.repo.reports, sort_keys=True, default=str) == before
+
+
+def test_wildcard_allowlist_allows_all():
+    w = make_world(allowed=("*",))
+    assert _summary(w).status_code == 200 and len(w.provider.calls) == 1
 
 
 def test_features_on():
